@@ -39,3 +39,11 @@
 
 **Next up:**
 - Week 2: LangGraph supervisor agent to route between specialist agents
+
+- Built first LangGraph pipeline: 
+  supervisor node (LLM decides route) → search node (retrieval + answer synthesis). 
+  Hit two bugs: (1) node names must match exactly
+  across add_node/edges/routing dict — LangGraph doesn't fuzzy-match; 
+  (2) newer langchain-google-genai returns response.content as a list of blocks, 
+  not a plain string — wrote an extract_text() helper to handle both formats safely. 
+  Full pipeline tested end-to-end with a real question, correct grounded answer returned.
