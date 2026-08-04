@@ -62,6 +62,63 @@ def search_node(state: OmniBrainState) -> dict:
     return {"retrieved_chunks": chunks, "answer": extract_text(response)}
 
 
+
+
+# --- Node 3: SQL agent ---
+import sqlite3
+def sql_node(state: OmniBrainState) -> dict:
+    question = state["question"]
+
+    schema = """
+Table: stock_prices
+Columns: 
+- date (TEXT, format YYYY-MM-DD)
+- ticker (TEXT)
+- close_price (REAL)
+- volume (INTEGER)
+"""
+
+    sql_prompt = f""""You are a SQL expert. Given this schema: 
+    {schema}
+    Write a single SQLite query to answer this qestion
+    Reply with ONLY the raw SQL query, no explanations no markdown formatting.
+    Question: {question}
+    SQL Query:"""
+
+    response = llm.invoke(sql_prompt)
+    sql_query = extract_text(response).strip()
+
+    #clean up in case the LLM wraps it in markdown code fences anyway
+    sql_query = sql_query.replace("```sql", "").replace("```", "").strip()
+
+    print(f"[SQL Agent] Generated SQL Query: {sql_query}")
+
+    # Execute the SQL query against the SQLite database
+    conn = sqlite3.connect("stock_data.db")
+    cursor = conn.cursor()
+    try:
+        cursor.execute(sql_query)
+        rows = cursor.fetchall()
+        col_names = [description[0] for description in cursor.description]
+        print(f"[SQL Agent] Raw rows: {rows}")   # <-- add this line
+        print(f"[SQL Agent] Columns: {col_names}")  # <-- add this line 
+    except Exception as e:
+        conn.close()
+        return {"answer": f"SQL execution failed: {e}"}
+    conn.close()
+
+    # turn the raw rows into a readable answer
+    result_text = f"columns: {col_names}\nRows: {rows}"
+
+    answer_prompt = f"""given the SQL query result, answer the user's question in plain English.
+    Question: {question}
+    Query Result: {result_text}
+    Answer:"""
+
+    response = llm.invoke(answer_prompt)
+    return {"answer": extract_text(response)}
+
+
 # --- Routing logic: where does the supervisor send traffic? ---
 def route_decision(state: OmniBrainState) -> str:
     route = state["route"]
@@ -70,7 +127,7 @@ def route_decision(state: OmniBrainState) -> str:
     elif route == "vision":
         return "search_node"  # placeholder until vision agent exists
     elif route == "sql":
-        return "search_node"  # placeholder until sql agent exists
+        return "sql_node"  # placeholder until sql agent exists
     else:
         return "search_node"
 
@@ -80,6 +137,8 @@ graph = StateGraph(OmniBrainState)
 
 graph.add_node("supervisor", supervisor_node)
 graph.add_node("search_node", search_node)
+graph.add_node("sql_node", sql_node)
+#graph.add_node("sql_node", END)
 
 graph.set_entry_point("supervisor")
 graph.add_conditional_edges(
@@ -87,15 +146,23 @@ graph.add_conditional_edges(
     route_decision,
     {
         "search_node": "search_node",
-        # once vision/sql agents exist, add them here too, e.g.:
         # "vision_node": "vision_node",
+        "sql_node": "sql_node",
     }
 )
 graph.add_edge("search_node", END)
-
+graph.add_edge("sql_node", END)
 app = graph.compile()
 
+
+
 if __name__ == "__main__":
-    result = app.invoke({"question": "What did United Airlines Request from the SEC?"})
-    print("\n--- FINAL ANSWER ---")
-    print(result["answer"])
+    questions = [
+        "what did UAL request from the SEC?",
+        "what was UAL's closing stock price on the most recent trading day in the data?"
+    ]
+
+    for q in questions:
+        print(f"\n{'='*60}\nQUESTION: {q}\n{'='*60}")
+        result = app.invoke({"question": q})
+        print(f"\nFINAL ANSWER: {result['answer']}")

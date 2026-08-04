@@ -4,6 +4,7 @@ import yfinance as yf
 # Pull real historical UAL stock data from Yahoo Finance
 ticker = yf.Ticker("UAL")
 history = ticker.history(period="6mo")
+history = history.dropna(subset=["Close"])
 
 print(f"pulled {len(history)} rows of historical data for UAL stock.")
 print(history.head())
