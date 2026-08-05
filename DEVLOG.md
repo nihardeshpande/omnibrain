@@ -47,3 +47,35 @@
   (2) newer langchain-google-genai returns response.content as a list of blocks, 
   not a plain string — wrote an extract_text() helper to handle both formats safely. 
   Full pipeline tested end-to-end with a real question, correct grounded answer returned.
+
+- Decided SQL agent should query a real market data API (yfinance) rather than extracting numbers from the PDF — 
+  historical price data isn't something a filing contains, and this mirrors how real financial analysis systems 
+  separate document reasoning from structured data querying."
+
+- Considered extracting stock data from the PDF, but realized historical price data isn't something a filing contains — 
+  it lives in structured market data feeds. Switched to yfinance (free, no API key) to pull real UAL data, which better 
+  reflects how a real system would separate document reasoning (search/vision agents) from structured data querying (SQL agent).
+
+## Day 3 — SQL Agent + Reasoning Audit (Mid-Project Review milestone)
+
+**What I built:**
+- Real UAL stock data via yfinance (dropped NaN rows for incomplete trading days)
+- sql_node: Text-to-SQL agent — LLM writes SQL from schema + question, executes 
+  against SQLite, second LLM call explains result in plain English
+- Wired sql_node into the graph's conditional routing alongside search_node
+
+**Problems hit:**
+- Most recent trading day had NULL close_price — Yahoo Finance returns NaN for 
+  incomplete/in-progress trading days. Fixed with history.dropna(subset=["Close"]) 
+  before inserting into SQLite.
+- Copy-paste typo: wrote add_node instead of add_edge for connecting sql_node to END.
+
+**Milestone: Mid-Project Review — Reasoning Audit**
+- Tested two questions: one document-based, one numeric.
+- Supervisor correctly routed "what did UAL request from the SEC?" -> search
+- Supervisor correctly routed "what was UAL's closing stock price..." -> sql
+- Both returned accurate, grounded answers. Agentic routing proven end-to-end.
+
+**Next up:**
+- Streamlit chat UI (full-stack track, Week 2's other half)
+- Vision agent (chart reading) — need a chart-heavy PDF
