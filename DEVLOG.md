@@ -112,3 +112,21 @@ Git tracking without deleting the local files), then committed that removal.
 **Next up:**
 - Wire vision capability into agent_graph.py as a real vision_node
 - Update supervisor routing to send chart questions there
+
+## Day 5 — FastAPI Backend
+
+**What I built:**
+- main.py: FastAPI server with a POST /ask endpoint that wraps agent_graph.py's 
+  compiled LangGraph app. Takes a question, runs it through the full 
+  supervisor/search/sql/vision routing, returns {answer, route} as JSON.
+- Learned FastAPI fundamentals first with a throwaway toy_api.py (GET vs POST, 
+  pydantic BaseModel for request/response shape validation, auto-generated 
+  /docs testing UI) before touching the real project — made the real 
+  integration a small, understood step instead of copy-pasting unfamiliar code.
+
+**Verification:**
+- Sent a real POST request via /docs, confirmed full pipeline runs (supervisor 
+  routing + SQL agent) and returns correct, accurate data through the API layer.
+
+**Next up:**
+- Streamlit chat UI that calls this /ask endpoint
