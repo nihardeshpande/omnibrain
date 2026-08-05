@@ -79,3 +79,36 @@
 **Next up:**
 - Streamlit chat UI (full-stack track, Week 2's other half)
 - Vision agent (chart reading) — need a chart-heavy PDF
+
+
+## Note — .gitignore doesn't retroactively untrack files
+Learned that adding a pattern to .gitignore only prevents *new* files from 
+being tracked — files already committed stay tracked regardless. Fixed 
+accidentally-committed PNGs with `git rm --cached <files>` (removes from 
+Git tracking without deleting the local files), then committed that removal.
+
+## Day 4 — Vision Agent Proof of Concept
+
+**What I built:**
+- rasterize.py: renders each PDF page to a high-res PNG using PyMuPDF's 
+  get_pixmap() — sidesteps the vector-graphics-vs-raster-image extraction 
+  problem entirely by treating each page as a picture
+- vision_test.py: sends a rasterized page + text prompt to Gemini 3.5 Flash 
+  together, tests chart-reading accuracy
+
+**Key finding:**
+- Discovered charts in PowerPoint-exported PDFs are often drawn as vector 
+  graphics, not embedded raster images — get_images() found 0 images on 
+  chart-heavy pages even though charts were clearly visible when rendered. 
+  Standard production approach: rasterize the full page and let a 
+  multimodal LLM read it directly.
+
+**Verification:**
+- Tested against page 8 (two bar charts). Gemini reported exact figures: 
+  31->53 (+~75%) and 104->~134 (+~30%) — matched the source image perfectly, 
+  including subtitle text and superscript notation. Confirms genuine 
+  chart-reading, not hallucination.
+
+**Next up:**
+- Wire vision capability into agent_graph.py as a real vision_node
+- Update supervisor routing to send chart questions there

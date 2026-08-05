@@ -5,10 +5,12 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from graph_state import OmniBrainState
 from store import search
 
+
 load_dotenv()
 
 llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", google_api_key=os.getenv("GOOGLE_API_KEY"))
-
+from google import genai
+client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
 
 def extract_text(response) -> str:
     """Handles both old-style (string) and new-style (list of blocks) LLM responses."""
@@ -26,16 +28,29 @@ def extract_text(response) -> str:
 def supervisor_node(state: OmniBrainState) -> dict:
     question = state["question"]
 
-    prompt = f"""You are a routing supervisor. Given the user's question, decide which agent should handle it.
-    Reply ONLY with one word: 
-    -"search" if it's a general question answerable from the document text
-    -"vision" if it requires reading a chart or an image
-    -"sql" if it requires querying structured/numeric data 
+    prompt = f"""You are a routing supervisor for a document analysis system. 
+Route the user's question to exactly ONE of these three agents, based on 
+what data each agent can actually access:
 
-    Question: {question}
+- "search": has access to the TEXT of an SEC filing about United Airlines 
+  requesting confidential treatment. Use for questions about filings, 
+  legal/regulatory content, or general document text.
 
-    Your answer (one word only):    
-"""
+- "sql": has access to a DATABASE of UAL's real historical daily stock 
+  prices (date, close_price, volume) from the last 6 months. Use ONLY for 
+  questions about stock price, trading volume, or trading dates.
+
+- "vision": has access to CHART IMAGES from a United Airlines investor 
+  presentation, showing business metrics like booking trends, seat counts, 
+  capacity, fleet composition. Use for any question about business metrics, 
+  seat counts, fleet numbers, or anything that sounds like it's describing 
+  a chart or graph, even without the word "chart" in the question.
+
+Reply with ONLY one word: search, sql, or vision.
+
+Question: {question}
+
+Your answer (one word only):"""
 
     response = llm.invoke(prompt)
     route = extract_text(response).strip().lower()
@@ -104,7 +119,7 @@ Columns:
         print(f"[SQL Agent] Columns: {col_names}")  # <-- add this line 
     except Exception as e:
         conn.close()
-        return {"answer": f"SQL execution failed: {e}"}
+        return {"answer": f"I couldn't find that in the stock database. This question might be about a different data source (e.g., a chart or document). Error: {e}"}
     conn.close()
 
     # turn the raw rows into a readable answer
@@ -119,13 +134,43 @@ Columns:
     return {"answer": extract_text(response)}
 
 
+# --- Node 4: Vision agent (chart reading) ---
+def vision_node(state: OmniBrainState) -> dict:
+    question = state["question"]
+
+    #for now, hardcode which page to look at -we'll make this smarter later
+    image_path = "page_8.png"
+
+    with open(image_path, "rb")as f:
+        image_bytes = f.read()
+
+    from google.genai import types
+
+    prompt = f"""Look at this chart image and answer the question using ONLY 
+    what's visible in the image. Be plrecise with any numbers.
+    
+    Question: {question}
+    Answer:"""
+
+    response = client.models.generate_content(
+        model = "models/gemini-3.5-flash",
+        contents = [
+            types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
+            prompt
+        ]
+    )
+
+    return {"answer": response.text}
+
+
+
 # --- Routing logic: where does the supervisor send traffic? ---
 def route_decision(state: OmniBrainState) -> str:
     route = state["route"]
     if route == "search":
         return "search_node"
     elif route == "vision":
-        return "search_node"  # placeholder until vision agent exists
+        return "vision_node"  # placeholder until vision agent exists
     elif route == "sql":
         return "sql_node"  # placeholder until sql agent exists
     else:
@@ -138,7 +183,7 @@ graph = StateGraph(OmniBrainState)
 graph.add_node("supervisor", supervisor_node)
 graph.add_node("search_node", search_node)
 graph.add_node("sql_node", sql_node)
-#graph.add_node("sql_node", END)
+graph.add_node("vision_node", vision_node)
 
 graph.set_entry_point("supervisor")
 graph.add_conditional_edges(
@@ -146,22 +191,24 @@ graph.add_conditional_edges(
     route_decision,
     {
         "search_node": "search_node",
-        # "vision_node": "vision_node",
+        "vision_node": "vision_node",
         "sql_node": "sql_node",
     }
 )
 graph.add_edge("search_node", END)
 graph.add_edge("sql_node", END)
+graph.add_edge("vision_node", END)
 app = graph.compile()
 
 
-
+##test block
 if __name__ == "__main__":
     questions = [
-        "what did UAL request from the SEC?",
-        "what was UAL's closing stock price on the most recent trading day in the data?"
+        "What did United Airlines request from the SEC?",
+        "What was UAL's closing stock price on the most recent trading day in the data?",
+        "How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?"
     ]
-
+    
     for q in questions:
         print(f"\n{'='*60}\nQUESTION: {q}\n{'='*60}")
         result = app.invoke({"question": q})
