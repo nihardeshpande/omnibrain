@@ -1,7 +1,9 @@
-from typing import TypedDict
+from typing import TypedDict, Optional
 
 class OmniBrainState(TypedDict):
-    question: str          # the user's original question
-    route: str              # which agent the supervisor chose: "search", "vision", "sql"
-    retrieved_chunks: list  # results from the search agent
-    answer: str              # final answer to return
+    question: str            # the user's original question
+    route: str                # which agent the supervisor chose: "search", "vision", "sql"
+    retrieved_chunks: list    # results from the search agent
+    answer: str                # final answer to return
+    sql_query: Optional[str]  # the generated SQL, if sql route was used
+    image_used: Optional[str] # which chart image was referenced, if vision route was used

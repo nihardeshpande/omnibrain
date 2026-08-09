@@ -7,7 +7,18 @@ api = FastAPI()
 class QuestionRequest(BaseModel):
     question: str
 
-@api.post("/ask")
+class AnswerResponse(BaseModel):
+    answer: str
+    route: str
+    sql_query: str | None = None
+    image_used: str | None = None
+
+@api.post("/ask", response_model=AnswerResponse)
 def ask_question(request: QuestionRequest):
-    result = agent_app.invoke({"question":request.question})
-    return {"answer": result["answer"], "route": result["route"]}
+    result = agent_app.invoke({"question": request.question})
+    return AnswerResponse(
+        answer=result["answer"],
+        route=result["route"],
+        sql_query=result.get("sql_query"),
+        image_used=result.get("image_used")
+    )
