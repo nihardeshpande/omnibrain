@@ -149,3 +149,55 @@ FastAPI -> LangGraph agent (supervisor/search/sql/vision) -> real data ->
 back to browser. Verified with a real SQL-routed question, correct answer 
 returned and displayed.
 
+
+## Day 6 (cont.) — Rate Limiting: Two Failure Modes
+
+**Problem hit:**
+- Per-minute rate limit (5 req/min free tier) hit during heavy testing 
+  across FastAPI + Streamlit + script all sharing one API key's quota.
+- Fixed with tenacity-based exponential backoff retry (wait_exponential, 
+  stop_after_attempt) wrapping the raw genai client call.
+- Then hit a SEPARATE daily quota (20 req/day for gemini-3.5-flash specifically) 
+  -- retry/backoff correctly failed after 4 attempts since a daily cap 
+  doesn't resolve on a short retry delay. Different failure mode, needed 
+  a different fix.
+- Fixed by switching to gemini-3.5-flash-lite, a separate model with its 
+  own quota pool.
+
+**Lesson:** rate limit errors aren't all the same -- per-minute limits are 
+transient (retry helps), daily/quota caps are not (retry just wastes 
+attempts). Production systems would need model fallback chains, caching, 
+or paid tiers to handle this robustly.
+
+**Also completed:**
+- graph_state.py: added sql_query and image_used fields to state, so 
+  each agent's "reasoning trail" is captured, not just the final answer.
+- sql_node and vision_node now populate these new fields.
+
+## Day 6 (final) — Week 2 Complete
+
+**Verified across all three routes:**
+- search: correct answer, route shown
+- sql: correct answer, route + actual generated SQL query shown
+- vision: correct answer, route + actual referenced chart image rendered inline
+
+**Note — verifying edits actually landed:**
+Hit the same issue three times in a row: described a code change, but the 
+file on disk didn't reflect it (chat_ui.py, main.py, graph_state.py all 
+had stale versions during this UI polish step). The graph_state.py miss 
+was the most instructive -- LangGraph silently drops any field a node 
+returns that isn't declared in the TypedDict state schema, which produced 
+a confusing "field is null" symptom two files downstream (in the API 
+response) from the actual root cause (missing field in the state 
+definition). Lesson: after any multi-file change, verify each file's 
+actual content directly rather than assuming an edit was applied, and 
+when a "null" appears in output nobody expected, trace backward through 
+every layer the field passes through, not just the layer displaying it.
+
+## MILESTONE: Week 2 fully complete
+- Full agentic architecture: supervisor -> {search, sql, vision} agents, 
+  all LLM-routed based on concrete knowledge of each agent's real data source
+- FastAPI backend wrapping the LangGraph app
+- Streamlit UI with full reasoning transparency (route + supporting artifact)
+- All verified against real data (SEC filing text, real UAL stock prices 
+  via yfinance, real investor deck charts)
