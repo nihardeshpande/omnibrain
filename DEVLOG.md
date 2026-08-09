@@ -130,3 +130,22 @@ Git tracking without deleting the local files), then committed that removal.
 
 **Next up:**
 - Streamlit chat UI that calls this /ask endpoint
+
+
+## Day 6 — Streamlit UI Connected to Full Stack
+
+**What I built:**
+- chat_ui.py: Streamlit interface with a text input, calls FastAPI's /ask 
+  endpoint via requests.post(), displays the answer + which agent route 
+  was used.
+- Learned Streamlit's rerun-on-interaction model with a tiny standalone 
+  example before connecting real logic.
+- Ran FastAPI (uvicorn) and Streamlit as two separate concurrent processes 
+  in separate terminals - first time working with a real two-service 
+  local architecture (frontend + backend as separate processes).
+
+**Milestone:** Full stack working end-to-end - browser -> Streamlit -> 
+FastAPI -> LangGraph agent (supervisor/search/sql/vision) -> real data -> 
+back to browser. Verified with a real SQL-routed question, correct answer 
+returned and displayed.
+

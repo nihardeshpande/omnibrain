@@ -4,11 +4,26 @@ from langgraph.graph import StateGraph, END
 from langchain_google_genai import ChatGoogleGenerativeAI
 from graph_state import OmniBrainState
 from store import search
+from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_exception_type
+from google.genai.errors import ClientError
+
+
+def is_rate_limit_error(exception):
+    return isinstance(exception, ClientError) and "RESOURCE_EXHAUSTED" in str(exception)
+
+@retry(
+    wait = wait_exponential(multiplier=1, min=15, max=60),
+    stop = stop_after_attempt(4),
+    retry= retry_if_exception_type(ClientError)
+)
+
+def safe_generate_content(client, **kwargs):
+    return client.models.generate_content(**kwargs)
 
 
 load_dotenv()
 
-llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", google_api_key=os.getenv("GOOGLE_API_KEY"))
+llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", google_api_key=os.getenv("GOOGLE_API_KEY"))
 from google import genai
 client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
 
@@ -131,7 +146,7 @@ Columns:
     Answer:"""
 
     response = llm.invoke(answer_prompt)
-    return {"answer": extract_text(response)}
+    return {"answer": extract_text(response), "sql_query": sql_query}
 
 
 # --- Node 4: Vision agent (chart reading) ---
@@ -152,15 +167,16 @@ def vision_node(state: OmniBrainState) -> dict:
     Question: {question}
     Answer:"""
 
-    response = client.models.generate_content(
-        model = "models/gemini-3.5-flash",
+    response = safe_generate_content(
+        client,
+        model = "models/gemini-3.5-flash-lite",
         contents = [
             types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
             prompt
         ]
     )
 
-    return {"answer": response.text}
+    return {"answer": response.text, "image_used": image_path}
 
 
 
