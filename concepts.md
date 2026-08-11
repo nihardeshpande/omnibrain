@@ -197,5 +197,177 @@ is the right metric for text embeddings specifically.
 
 ---
 
-*(To be continued: agent_graph.py, graph_state.py, setup_db.py, main.py, 
-chat_ui.py)*
+
+## Week 2: The Agent Architecture
+
+### graph_state.py
+**Purpose:** defines the shared data structure that flows through every 
+node in the LangGraph pipeline — the "memory" of a single request as it 
+moves through the system.
+
+```python
+from typing import TypedDict, Optional
+
+class OmniBrainState(TypedDict):
+    question: str
+    route: str
+    retrieved_chunks: list
+    answer: str
+    sql_query: Optional[str]
+    image_used: Optional[str]
+```
+
+**Why `TypedDict` specifically:** at runtime it's just a plain 
+dictionary — fast, simple, no special class machinery. But it gives type 
+hints for tooling/readability, and critically, **LangGraph uses this 
+definition as the schema for what fields it will track and pass between 
+nodes.**
+
+**The most important lesson this file taught, learned the hard way:** if 
+a node's function returns a field not declared in this `TypedDict`, 
+LangGraph silently drops it — no error, no warning. Real bug hit: 
+`sql_node` correctly returned `sql_query`, but since `graph_state.py` 
+hadn't been updated to declare that field, it vanished before ever 
+reaching the API response, which came back `null`. The fix had to happen 
+in *this* file, even though the symptom appeared two files downstream (in 
+the API response). **Debugging lesson: when a field goes missing partway 
+through a pipeline, trace every layer it passes through — the bug is 
+often upstream of where the symptom shows up.**
+
+**`Optional[str]`:** these two fields don't apply to every route (a 
+search question has no SQL query; an SQL question has no image) — 
+`Optional` signals "this can be a string or `None`."
+
+---
+
+### agent_graph.py — the core of the project
+
+The biggest, most conceptually dense file. Broken into pieces:
+
+**1. Rate limit handling (top of file)**
+```python
+@retry(
+    wait=wait_exponential(multiplier=1, min=15, max=60),
+    stop=stop_after_attempt(4),
+    retry=retry_if_exception_type(ClientError)
+)
+def safe_generate_content(client, **kwargs):
+    return client.models.generate_content(**kwargs)
+```
+- `@retry(...)` is a **decorator** — wraps a function with extra behavior 
+  (automatic retrying) without changing the function's own code
+- `wait_exponential` — if a call fails, wait progressively longer before 
+  retrying (15s, then more, up to 60s) rather than hammering an already- 
+  overloaded API immediately
+- `stop_after_attempt(4)` — gives up after 4 tries rather than retrying 
+  forever
+- `retry_if_exception_type(ClientError)` — only retries on this specific 
+  API error type, not on genuine bugs in the code, which should fail 
+  loudly instead of being silently retried
+- **Real lesson learned:** this handles *transient* per-minute rate 
+  limits well, but not *daily* quota exhaustion — hit both in practice, 
+  and they needed genuinely different fixes (wait-and-retry vs. switching 
+  to a different model with a separate quota pool).
+
+**2. The two different Gemini "clients" in this file**
+```python
+llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", ...)  # LangChain wrapper
+client = genai.Client(api_key=...)                                  # raw Google SDK
+```
+- `llm` (LangChain's wrapper) is used for all *text-only* reasoning — 
+  supervisor routing, search synthesis, SQL generation/explanation. 
+  Integrates naturally with LangGraph's node pattern.
+- `client` (the raw SDK) is used specifically in `vision_node`, because 
+  sending images through LangChain's interface is more indirect/ 
+  abstracted — using the raw client keeps the multimodal call explicit 
+  and easy to reason about.
+- **Named as a deliberate, acknowledged inconsistency in DEVLOG.md** 
+  rather than hidden — a real engineering habit: know and name your 
+  shortcuts, don't pretend they're not there.
+
+**3. extract_text() — a defensive helper**
+```python
+def extract_text(response) -> str:
+    content = response.content
+    if isinstance(content, str):
+        return content
+    elif isinstance(content, list):
+        texts = [block.get("text", "") for block in content if isinstance(block, dict)]
+        return "".join(texts)
+    return str(content)
+```
+**Why this exists:** LLM SDKs change their response *shape* over time as 
+models add features (multi-part outputs, reasoning traces, etc.). Hit 
+this directly — `response.content` came back as a plain string in older 
+SDK versions, then as a list of content blocks in a newer one, breaking 
+`.strip()` calls. One small helper function, used everywhere instead of 
+accessing `.content` raw, means future SDK changes only need a fix in one 
+place.
+
+**4. supervisor_node — the router**
+Takes the question, and via one LLM call, decides which of three agents 
+should handle it. Critical lesson: **the first version of this prompt 
+described agent categories abstractly** ("sql = numeric data"), which 
+caused a real misrouting bug — a question about premium seat counts got 
+sent to SQL (which only has stock price data) and crashed. **The fix was 
+making the prompt describe each agent's actual, concrete data source** 
+(the real schema, the real document content, the real chart topics) 
+instead of vague categories. Genuine, explainable prompt engineering 
+lesson: *routing/classification prompts work far better with concrete 
+grounding than abstract labels.*
+
+**5. search_node, sql_node, vision_node — the three specialists**
+All three follow the same shape: take the question from state, do 
+domain-specific work (vector search / SQL generation+execution / image 
+analysis), return an `answer` plus any relevant "reasoning trail" field 
+(`retrieved_chunks`, `sql_query`, `image_used`).
+
+`sql_node` specifically does a **two-step LLM pattern**: one call to 
+translate the question into SQL, execute that SQL for real against 
+SQLite, then a second call to turn the raw query result into a plain- 
+English answer. Also has a `try/except` around query execution — LLM- 
+generated SQL can occasionally be invalid, and this fails gracefully with 
+an explanatory message instead of crashing.
+
+**6. route_decision + graph wiring**
+```python
+def route_decision(state: OmniBrainState) -> str:
+    route = state["route"]
+    if route == "sql":
+        return "sql_node"
+    elif route == "vision":
+        return "vision_node"
+    else:
+        return "search_node"
+
+graph = StateGraph(OmniBrainState)
+graph.add_node("supervisor", supervisor_node)
+graph.add_node("search_node", search_node)
+graph.add_node("sql_node", sql_node)
+graph.add_node("vision_node", vision_node)
+graph.set_entry_point("supervisor")
+graph.add_conditional_edges("supervisor", route_decision, {...})
+graph.add_edge("search_node", END)
+app = graph.compile()
+```
+**Terminology, precisely:**
+- **Node** = a function registered with a name via `add_node(name, function)`
+- **Edge** = a connection between nodes; `add_edge(from, to)` is fixed, 
+  `add_conditional_edges(from, routing_fn, mapping)` is dynamic/branching
+- **END** = a built-in sentinel meaning "the graph run is finished"
+- **compile()** = turns the node/edge definitions into a runnable object
+- **Real bug hit here, twice:** node names must match *exactly* across 
+  `add_node`, `add_edge`, and the conditional routing dictionary — 
+  LangGraph does zero fuzzy-matching. Also mixed up `add_node` vs 
+  `add_edge` once (both take similar-looking arguments).
+
+**Why a graph instead of if/else:** state tracking across the whole run 
+gives a full audit trail (what set up Week 2's UI "thought process" 
+display), and graphs natively support *loops* — an agent can route back 
+to an earlier node (e.g., "retry if the answer looks bad"), which plain 
+conditionals can't do cleanly. This is exactly what Week 3's self- 
+correction loop will use.
+
+---
+
+*(To be continued: setup_db.py, main.py, chat_ui.py)*

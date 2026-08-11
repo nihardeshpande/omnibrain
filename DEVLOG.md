@@ -201,3 +201,26 @@ every layer the field passes through, not just the layer displaying it.
 - Streamlit UI with full reasoning transparency (route + supporting artifact)
 - All verified against real data (SEC filing text, real UAL stock prices 
   via yfinance, real investor deck charts)
+
+
+  ## Day 7 — Debugging Stale Files + Full Concept Review
+
+**What happened:**
+- Debugged a subtle three-file chain of stale edits (chat_ui.py, main.py, 
+  graph_state.py) where instructions were given but files weren't actually 
+  saved -- traced a "null field" symptom in the API response all the way 
+  back to a missing field in the LangGraph TypedDict state schema.
+- Confirmed the full stack works end-to-end for all 3 agent routes, 
+  including UI display of the agent's reasoning trail (SQL query shown 
+  for sql route, chart image rendered for vision route).
+- Started a file-by-file concept review (CONCEPTS.md) to consolidate 
+  everything learned so far -- covers env/git setup, Phase 0 (proving 
+  the LLM connection), and the full Week 1 ingestion pipeline 
+  (extract -> chunk -> embed -> store) in interview-explainable depth.
+
+**Milestone:** Week 2 fully verified and complete.
+
+**Next up:**
+- Finish concept review (agent_graph.py, graph_state.py, setup_db.py, 
+  main.py, chat_ui.py)
+- Week 3: Self-RAG self-correction loop + NeMo Guardrails
