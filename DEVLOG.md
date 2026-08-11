@@ -224,3 +224,40 @@ every layer the field passes through, not just the layer displaying it.
 - Finish concept review (agent_graph.py, graph_state.py, setup_db.py, 
   main.py, chat_ui.py)
 - Week 3: Self-RAG self-correction loop + NeMo Guardrails
+
+
+## Day 8 — Self-RAG Self-Correction Loop
+
+**What I built:**
+- grade_node: second LLM call that judges whether retrieved chunks 
+  actually answer the question (separate from the answering call itself)
+- rewrite_query_node: if grading fails, rewrites the search query with 
+  different phrasing/keywords
+- grading_decision: conditional routing after grading - proceed to end 
+  if relevant, retry (loop back through rewriter -> search -> grade 
+  again) if not, up to MAX_RETRIES=2, then give up and answer honestly 
+  with whatever was found
+- Rewired search_node -> grade_node -> (loop) instead of search_node -> END, 
+  a genuine cycle in the graph (only possible because LangGraph is a 
+  graph, not a linear chain)
+
+**Verification:**
+- Good retrieval (SEC filing question): graded relevant on first try, 
+  no retry needed, correct answer.
+- Deliberately bad retrieval (asked about "Q3 2015 safety incidents," 
+  not covered in the document): grader correctly flagged irrelevant 
+  THREE times (initial + 2 retries), rewriter tried genuinely different 
+  phrasings each attempt, and after exhausting retries the system 
+  answered honestly ("no mention of safety incidents") instead of 
+  hallucinating a plausible-sounding but fake answer.
+
+**Problem hit:** typo (rewrite_qeury_node vs rewrite_query_node) in the 
+conditional edges mapping -- same category of bug as before (LangGraph 
+node name strings have zero autocomplete/validation until compile-time, 
+and the error message names the exact bad string).
+
+**Milestone:** Self-RAG loop working and verified against both a 
+relevant and a genuinely irrelevant question -- proves the system can 
+recognize its own retrieval failures and prevents hallucination on 
+out-of-scope questions, rather than confidently answering wrong.
+
