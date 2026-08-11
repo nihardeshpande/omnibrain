@@ -77,7 +77,8 @@ Your answer (one word only):"""
 # --- Node 2: Search agent (our existing retrieval) ---
 def search_node(state: OmniBrainState) -> dict:
     question = state["question"]
-    results = search(question, top_k=3)
+    search_query = state.get("search_query", question)
+    results = search(search_query, top_k=3)
     chunks = [text for text, score in results]
 
     context = "\n\n".join(chunks)
@@ -89,7 +90,59 @@ def search_node(state: OmniBrainState) -> dict:
     Answer:"""
 
     response = llm.invoke(prompt)
-    return {"retrieved_chunks": chunks, "answer": extract_text(response)}
+    return {"retrieved_chunks": chunks, "answer": extract_text(response), "search_query": search_query}
+
+
+# --- Node: Grader (Judges retrieval quality) ---
+def grade_node(state: OmniBrainState)->dict:
+    question = state["question"]
+    chunks = state["retrieved_chunks"]
+
+    context = "\n\n".join(chunks)
+    grade_prompt = f"""You are  a strict grader. Given a question and retrieved context
+    , decide if the context actually contains information that answers the question.
+    
+    Question: {question}
+    
+    Retrieved context: {context}
+
+    Reply with ONLY one word: "Yes" if the context is relevant and sufficient to answer the question
+    , Or "No" if it is not relevant or insufficient.
+
+    Your answer (one word only):
+    """
+
+    response= llm.invoke(grade_prompt)
+    verdict = extract_text(response).strip().lower()
+    is_relevant = "yes" in verdict
+
+    print(f"[Grader] Relevant: {is_relevant}")
+    return {"is_relevant": is_relevant}
+
+
+# --- Node: Query Rewriter ---
+def rewrite_query_node(state: OmniBrainState)-> dict:
+    question = state["question"]
+    current_query = state.get("search_query", question)
+    retry_count = state.get("retry_count",0)
+
+    rewrite_prompt = f""" The following search query did not retrieve relevant results
+    for this question. Rewrite this question. Rewrite the search query to be more 
+    effective - try different phrasing, more specific keywords, or a different angle.
+    
+    Original question: {question}
+    Previous search query: {current_query}
+    Reply wiht ONLY the new search query, nothing else.
+    
+    New search query: 
+    """
+
+    response = llm.invoke(rewrite_prompt)
+    new_query = extract_text(response).strip()
+
+    print(f"[Rewriter] New query: {new_query}")
+    return {"search_query": new_query, "retry_count": retry_count + 1} 
+
 
 
 
@@ -192,16 +245,31 @@ def route_decision(state: OmniBrainState) -> str:
     else:
         return "search_node"
 
+# --- Routing logic: after grading, what next? ---
+MAX_RETRIES = 2
+def grading_decision(state: OmniBrainState) -> str:
+    is_relevant = state.get("is_relevant", False)
+    retry_count = state.get("retry_count", 0)
+
+    if is_relevant:
+        return "end"
+    elif retry_count < MAX_RETRIES:
+        return "retry"
+    else:
+        return "end" #give up after MAX_RETRIES, answer with what we have
 
 # --- Build the graph ---
 graph = StateGraph(OmniBrainState)
 
 graph.add_node("supervisor", supervisor_node)
 graph.add_node("search_node", search_node)
+graph.add_node("grade_node", grade_node)
+graph.add_node("rewrite_query_node", rewrite_query_node)
 graph.add_node("sql_node", sql_node)
 graph.add_node("vision_node", vision_node)
 
 graph.set_entry_point("supervisor")
+
 graph.add_conditional_edges(
     "supervisor",
     route_decision,
@@ -211,7 +279,23 @@ graph.add_conditional_edges(
         "sql_node": "sql_node",
     }
 )
-graph.add_edge("search_node", END)
+
+# After search, go grade the results (instead of straight to END)
+graph.add_edge("search_node","grade_node")
+
+# After grading, either finish or loop back through the rewriter
+graph.add_conditional_edges(
+    "grade_node",
+    grading_decision,
+    {
+        "end": END,
+        "retry": "rewrite_query_node",
+    }
+)
+
+# After rewriting the query, Loop back to search again
+graph.add_edge("rewrite_query_node", "search_node")
+
 graph.add_edge("sql_node", END)
 graph.add_edge("vision_node", END)
 app = graph.compile()
@@ -222,7 +306,8 @@ if __name__ == "__main__":
     questions = [
         "What did United Airlines request from the SEC?",
         "What was UAL's closing stock price on the most recent trading day in the data?",
-        "How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?"
+        "How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?",
+        "What safety incidents did United Airlines report in Q3 2015?"
     ]
     
     for q in questions:
