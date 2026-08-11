@@ -370,4 +370,192 @@ correction loop will use.
 
 ---
 
-*(To be continued: setup_db.py, main.py, chat_ui.py)*
+## Data Sourcing
+
+### setup_db.py
+**Purpose:** populates a local SQLite database with real historical UAL 
+stock data, giving the SQL agent something real to query.
+
+**Key library — yfinance:**
+```python
+ticker = yf.Ticker("UAL")
+history = ticker.history(period="6mo")
+history = history.dropna(subset=["Close"])
+```
+- `yf.Ticker("UAL")` — creates a handle to Yahoo Finance's data for a 
+  specific stock symbol
+- `.history(period="6mo")` — fetches real daily OHLCV (open/high/low/ 
+  close/volume) data as a pandas DataFrame, free, no API key required
+- `.dropna(subset=["Close"])` — **real bug fixed here:** the most recent 
+  trading day sometimes has a `NaN` close price (market hasn't fully 
+  closed / data not finalized yet), which became a `NULL` in SQLite and 
+  broke a downstream query. Filtering incomplete rows at the source, 
+  rather than handling nulls everywhere downstream, is the cleaner fix.
+
+**Key architectural decision, worth being able to explain out loud:** 
+historical stock prices were deliberately sourced from a real market data 
+API, *not* extracted from the PDF. Reasoning: no financial filing 
+contains a full time series of daily closing prices — that data 
+genuinely lives in structured market feeds in the real world. This 
+mirrors how real financial analysis systems separate **document/ 
+narrative reasoning** (search + vision agents, sourced from the PDF) from 
+**structured data querying** (SQL agent, sourced from a live data feed) — 
+it's not a shortcut, it's the architecturally correct separation of 
+concerns.
+
+**Why SQLite specifically:** Python's built-in database engine (the 
+`sqlite3` module needs zero installation), file-based (no server 
+process), and crucially, **no compiled native dependencies** — avoided a 
+repeat of the Application Control blocking issue hit with Qdrant's 
+`grpcio`.
+
+---
+
+## The API Layer
+
+### main.py
+**Purpose:** exposes the LangGraph agent pipeline as an HTTP API, so any 
+client (a web UI, a mobile app, another service) can send it a question 
+and get an answer back — without needing to know Python or import your 
+code directly.
+
+```python
+from fastapi import FastAPI
+from pydantic import BaseModel
+from agent_graph import app as agent_app
+
+api = FastAPI()
+
+class QuestionRequest(BaseModel):
+    question: str
+
+class AnswerResponse(BaseModel):
+    answer: str
+    route: str
+    sql_query: str | None = None
+    image_used: str | None = None
+
+@api.post("/ask", response_model=AnswerResponse)
+def ask_question(request: QuestionRequest):
+    result = agent_app.invoke({"question": request.question})
+    return AnswerResponse(
+        answer=result["answer"],
+        route=result["route"],
+        sql_query=result.get("sql_query"),
+        image_used=result.get("image_used")
+    )
+```
+
+**Core concepts:**
+- **pydantic.BaseModel** — defines the *shape* of data going in 
+  (`QuestionRequest`) and out (`AnswerResponse`). FastAPI uses these to 
+  automatically validate incoming requests (reject malformed data before 
+  your code even runs) and to auto-generate interactive API documentation 
+  at `/docs`.
+- **@api.post("/ask", ...)** — a decorator turning a plain function into 
+  a live HTTP endpoint. `POST` is the HTTP method for when a client is 
+  *sending* data to get a result back, as opposed to `GET` (simply 
+  fetching data, no input needed — used for the health-check root 
+  endpoint).
+- **agent_app.invoke({"question": ...})** — the exact same call used 
+  throughout testing in `agent_graph.py`'s own test block; the API layer 
+  doesn't duplicate any logic, it just triggers the existing graph and 
+  reshapes the result into a proper HTTP response.
+- **.get("sql_query") instead of ["sql_query"]** — returns `None` if the 
+  key doesn't exist rather than crashing, since only the SQL/vision 
+  routes populate those specific fields.
+- **Real architectural principle this file demonstrates:** separating a 
+  **backend** (business/agent logic) from a **frontend** (whatever UI 
+  calls it) through a clean API boundary. Any number of different 
+  frontends could be built against this same `/ask` endpoint without 
+  duplicating the agent logic — genuine loose coupling, a real production 
+  pattern, not just "how you happen to connect two scripts."
+- **uvicorn** — the actual server program that runs a FastAPI app and 
+  listens for incoming requests; FastAPI defines *what* happens on a 
+  request, uvicorn is *what's actually running* to receive it. 
+  `--reload` auto-restarts the server on code changes during development.
+
+---
+
+## The Frontend
+
+### chat_ui.py
+**Purpose:** the actual chat interface a person interacts with — built 
+entirely in Python (no HTML/CSS/JS needed), which calls the FastAPI 
+backend and renders the response, including the agent's reasoning trail.
+
+```python
+import streamlit as st
+import requests
+
+question = st.text_input("Ask a question about United Airlines:")
+
+if question:
+    with st.spinner("Thinking..."):
+        response = requests.post(
+            "http://127.0.0.1:8000/ask",
+            json={"question": question}
+        )
+        result = response.json()
+
+    st.write(f"**Answer:** {result['answer']}")
+
+    with st.expander("🧠 Agent's thought process"):
+        st.write(f"**Routed to:** `{result['route']}`")
+        if result.get("sql_query"):
+            st.code(result["sql_query"], language="sql")
+        if result.get("image_used"):
+            st.image(result["image_used"])
+```
+
+**Core concepts:**
+- **Streamlit's execution model** — unlike most web frameworks, 
+  Streamlit reruns the *entire script top to bottom* every time the user 
+  interacts with something (typing, clicking). `if question:` guards 
+  against trying to use an empty input on that first automatic run before 
+  anyone's typed anything.
+- **requests library** — makes an HTTP call *from* Python code (the 
+  opposite direction of FastAPI, which *receives* HTTP calls). 
+  `requests.post(url, json={...})` sends data and gets a response back — 
+  exactly what clicking "Execute" in `/docs` does, just done in code.
+- **st.expander(...)** — a collapsible UI section, used here so the 
+  reasoning detail doesn't clutter the main answer but stays one click 
+  away — a real UX decision, not just a technical one.
+- **st.code(..., language="sql")** — renders text with syntax 
+  highlighting.
+- **st.image(path)** — displays an actual image file directly from a 
+  file path.
+- **Two-process architecture:** Streamlit (frontend) and FastAPI 
+  (backend) are **separate running programs**, each in its own terminal, 
+  communicating over HTTP on localhost. Hit a very instructive bug here 
+  (`ConnectionError: actively refused`) that taught the diagnostic signal 
+  for "the other service isn't running" vs. an actual code bug.
+
+**The three-stale-files lesson, worth repeating here since this file was 
+directly involved:** an instruction to add the expander/reasoning-display 
+code was given across three files (`chat_ui.py`, `main.py`, 
+`graph_state.py`) but not all three edits were actually saved before 
+testing — leading to a confusing symptom (fields showing as `null`) that 
+required checking each file's *actual saved content* (`Get-Content`) to 
+diagnose, rather than assuming a described change had taken effect. 
+**General debugging principle reinforced project-wide: verify the file on 
+disk, don't trust memory of what was supposed to be typed.**
+
+---
+
+## Full Project Summary (for a 60-second interview answer)
+
+*"OmniBrain is a multi-modal, agentic RAG system for financial 
+documents. A LangGraph supervisor routes each question to one of three 
+specialist agents based on where the relevant data actually lives: a 
+vector search agent over embedded PDF text, a Text-to-SQL agent over real 
+historical stock data pulled from a market data API, and a vision agent 
+that reads charts directly from rasterized PDF pages using a multimodal 
+LLM. It's wrapped in a FastAPI backend and a Streamlit UI that shows the 
+agent's reasoning — which route was chosen, the generated SQL, or the 
+referenced chart — not just the final answer. Everything runs on 
+free-tier infrastructure: local embeddings, a hand-built NumPy vector 
+store, SQLite, and Gemini's free API tier, which forced some real 
+engineering tradeoffs around rate limiting, native-dependency conflicts, 
+and retry logic."*
+
