@@ -39,6 +39,48 @@ def extract_text(response) -> str:
     return str(content)
 
 
+# --- Node 0: Guardrail (Topical check, runs Before the supervisor) ---
+def guardrail_node(state: OmniBrainState)-> dict:
+    question= state["question"]
+
+    guard_prompt = f"""You are a scope-checking filter for a financial assistant 
+focused on United Airlines (UAL).
+
+This assistant is in scope for ANY question genuinely about United Airlines as 
+a company or business — its filings, financials, stock, operations, safety, 
+business metrics, etc. — even if the specific answer isn't available in the 
+assistant's current data. Being unable to find an answer is NOT the same as 
+being out of scope.
+
+This assistant is OUT of scope only for questions that have nothing to do with 
+United Airlines at all — general knowledge questions, creative writing 
+requests, questions about other companies, or unrelated topics.
+
+Question: {question}
+
+Is this question about United Airlines as a topic (regardless of whether the 
+specific data is available)? Reply with ONLY one word: "yes" or "no".
+
+Your answer (one word only):"""
+    response = llm.invoke(guard_prompt)
+    verdict = extract_text(response).strip().lower()
+    in_scope = "yes" in verdict
+
+    print(f"[Guardrail] In scope: {in_scope}")
+    return {"in_scope" : in_scope}
+
+def guardrail_decision(state: OmniBrainState)->str :
+    if state.get("in_scope", True):
+        return "proceed"
+    else:
+        return "refuse"
+
+def refuse_node(state: OmniBrainState)->dict:
+    return {"answer": "I'm only able to answer questions about United Airlines' "
+    "SEC filings, stock price data, or business metrics from their investor presentation. "
+    "That question is outside my scope."}
+
+
 # --- Node 1: Supervisor decides the route ---
 def supervisor_node(state: OmniBrainState) -> dict:
     question = state["question"]
@@ -261,6 +303,8 @@ def grading_decision(state: OmniBrainState) -> str:
 # --- Build the graph ---
 graph = StateGraph(OmniBrainState)
 
+graph.add_node("guardrail_node", guardrail_node)
+graph.add_node("refuse_node", refuse_node)
 graph.add_node("supervisor", supervisor_node)
 graph.add_node("search_node", search_node)
 graph.add_node("grade_node", grade_node)
@@ -268,7 +312,17 @@ graph.add_node("rewrite_query_node", rewrite_query_node)
 graph.add_node("sql_node", sql_node)
 graph.add_node("vision_node", vision_node)
 
-graph.set_entry_point("supervisor")
+graph.set_entry_point("guardrail_node")
+
+graph.add_conditional_edges(
+    "guardrail_node",
+    guardrail_decision,
+    {
+        "proceed": "supervisor",
+        "refuse": "refuse_node",
+    }
+)
+graph.add_edge("refuse_node", END)
 
 graph.add_conditional_edges(
     "supervisor",
@@ -305,9 +359,11 @@ app = graph.compile()
 if __name__ == "__main__":
     questions = [
         "What did United Airlines request from the SEC?",
-        "What was UAL's closing stock price on the most recent trading day in the data?",
-        "How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?",
-        "What safety incidents did United Airlines report in Q3 2015?"
+        #"What was UAL's closing stock price on the most recent trading day in the data?",
+        #"How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?",
+        "What safety incidents did United Airlines report in Q3 2015?",
+        "Whats the capital of france",
+        "Write me a poem about the ocean.",
     ]
     
     for q in questions:

@@ -7,6 +7,7 @@ class OmniBrainState(TypedDict):
     answer: str                # final answer to return
     sql_query: Optional[str]  # the generated SQL, if sql route was used
     image_used: Optional[str] # which chart image was referenced, if vision route was used
-    search_query: Optional[str]     # NEW: current search query (may differ from original question after rewrite)
-    is_relevant: Optional[bool]     # NEW: grader's verdict
-    retry_count: int                # NEW: how many retrieval attempts made so far
+    search_query: Optional[str]     #  current search query (may differ from original question after rewrite)
+    is_relevant: Optional[bool]     #  grader's verdict
+    retry_count: int                # how many retrieval attempts made so far
+    in_scope: Optional[bool]
