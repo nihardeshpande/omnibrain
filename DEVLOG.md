@@ -261,3 +261,38 @@ relevant and a genuinely irrelevant question -- proves the system can
 recognize its own retrieval failures and prevents hallucination on 
 out-of-scope questions, rather than confidently answering wrong.
 
+## Day 9 — Guardrails (Custom Implementation)
+
+**Attempted NeMo Guardrails first:**
+- Installing it requires Annoy, a C++ library needing Microsoft C++ Build 
+  Tools -- installed the ~7GB toolchain, Annoy compiled successfully.
+- BUT nemoguardrails' install silently downgraded langchain-core to a 
+  version incompatible with LangGraph, breaking the entire project 
+  (ModuleNotFoundError deep in langgraph_sdk's import chain).
+- Real lesson: pip's dependency resolver doesn't always catch conflicts 
+  between packages that share a transitive dependency (langchain-core, 
+  in this case) -- installing one library silently broke unrelated, 
+  already-working code.
+- Fixed by uninstalling nemoguardrails and its conflicting deps, then 
+  reinstalling langchain-core/langgraph/langchain-google-genai fresh.
+- Real-world path forward if ever needed: run NeMo Guardrails as an 
+  isolated service (its own venv, its own server process) called over 
+  HTTP -- same reasoning as microservice architecture, avoids sharing a 
+  dependency tree entirely.
+
+**Built a custom guardrail instead:**
+- guardrail_node: new true entry point of the graph. LLM call judging 
+  whether a question is topically about United Airlines at all, before 
+  the supervisor even runs.
+- Initial version conflated "off-topic" with "answer not in our data" -- 
+  a safety-incidents question (genuinely about UAL, just not covered by 
+  our documents) got incorrectly blocked as out-of-scope.
+- Fixed by sharpening the prompt to explicitly separate the two 
+  questions: "is this about UAL" vs "can I answer it" -- these are 
+  different judgments and need to be asked separately.
+
+**Milestone: Week 3 fully complete.** Two-layer defense verified: 
+guardrail blocks genuinely off-topic questions at the front door; 
+Self-RAG catches on-topic questions the data can't actually answer, and 
+responds honestly rather than hallucinating. Confirmed both work 
+correctly and don't interfere with each other.
