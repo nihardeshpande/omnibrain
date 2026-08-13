@@ -23,13 +23,10 @@ def safe_generate_content(client, **kwargs):
 
 load_dotenv()
 
-from langfuse import Langfuse, observe
+from langfuse import get_client, observe
 from langfuse.langchain import CallbackHandler
 
-langfuse = Langfuse(
-    public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
-    secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
-)
+langfuse = get_client()
 langfuse_handler = CallbackHandler()
 
 
@@ -272,14 +269,16 @@ def vision_node(state: OmniBrainState) -> dict:
     Question: {question}
     Answer:"""
 
-    response = safe_generate_content(
-        client,
-        model = "models/gemini-3.5-flash-lite",
-        contents = [
-            types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
-            prompt
-        ]
-    )
+    with langfuse.start_as_current_observation(as_type="generation", name="vision_agent_call", model="gemini-3.5-flash-lite") as span:
+        response = safe_generate_content(
+            client,
+            model = "models/gemini-3.5-flash-lite",
+            contents = [
+                types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
+                prompt
+            ]
+        )
+        span.update(input=prompt, output=response.text)
 
     return {"answer": response.text, "image_used": image_path}
 
@@ -372,10 +371,10 @@ def ask_omnibrain(question: str)-> dict:
 
 if __name__ == "__main__":
     questions = [
-        "What did United Airlines request from the SEC?",
+        #"What did United Airlines request from the SEC?",
         #"What was UAL's closing stock price on the most recent trading day in the data?",
-        #"How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?",
-       # "What safety incidents did United Airlines report in Q3 2015?",
+        "How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?",
+       #"What safety incidents did United Airlines report in Q3 2015?",
        # "Whats the capital of france",
        # "Write me a poem about the ocean.",
     ]

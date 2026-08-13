@@ -296,3 +296,49 @@ guardrail blocks genuinely off-topic questions at the front door;
 Self-RAG catches on-topic questions the data can't actually answer, and 
 responds honestly rather than hallucinating. Confirmed both work 
 correctly and don't interfere with each other.
+
+## Day 10 — Langfuse Observability
+
+**What I built:**
+- Initialized Langfuse client + LangChain CallbackHandler in agent_graph.py
+- Threaded config={"callbacks": [langfuse_handler]} into every llm.invoke() 
+  call (supervisor, search, grade, rewrite, sql, guardrail nodes)
+- Wrapped the top-level graph invocation with @observe() to get one 
+  parent trace per question, with all node LLM calls nested underneath
+
+**Problem hit:** langfuse's LangChain integration requires the `langchain` 
+package itself (separate from langchain-core, which was already installed 
+as a LangGraph/Gemini-wrapper dependency). Verified before installing 
+that langchain's version requirement was already satisfied by the 
+existing langchain-core -- no downgrade/conflict this time, unlike the 
+nemoguardrails incident.
+
+**Milestone:** first real trace confirmed in the Langfuse dashboard -- 
+full nested execution flow, per-call token usage and latency, visible 
+for every question run through the pipeline.
+
+**Not yet covered:** vision_node uses the raw google.genai client 
+(not LangChain), so its calls aren't automatically traced by the 
+CallbackHandler -- needs manual instrumentation.
+
+## Day 10 (cont.) — Vision Agent Tracing Fix
+
+**Problem hit:** used outdated API guesses for Langfuse's manual span 
+creation (start_as_current_span, which doesn't exist in the v4 SDK). 
+Since langfuse v4 was released in March 2026, after available training 
+data, verified the correct current method via a live search rather than 
+guessing again.
+
+**Fix:** langfuse.start_as_current_observation(as_type="generation", ...) 
+is the correct v4 API -- "generation" is the semantically correct type 
+for an LLM call specifically (vs. a generic "span"), and gets richer 
+dashboard data (model name, etc.) as a result. Also switched from 
+manually passing public_key/secret_key to get_client(), which reads 
+credentials from environment variables automatically -- the current 
+recommended pattern.
+
+**Milestone: Langfuse observability fully complete.** All agent types 
+now traced: search/sql/supervisor/grader/rewriter/guardrail via automatic 
+LangChain CallbackHandler, vision_node via manual generation-type span. 
+Full nested trace per question visible in the Langfuse dashboard, 
+including token usage and latency per call.
