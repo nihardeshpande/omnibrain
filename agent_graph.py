@@ -23,6 +23,16 @@ def safe_generate_content(client, **kwargs):
 
 load_dotenv()
 
+from langfuse import Langfuse, observe
+from langfuse.langchain import CallbackHandler
+
+langfuse = Langfuse(
+    public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
+    secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
+)
+langfuse_handler = CallbackHandler()
+
+
 llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", google_api_key=os.getenv("GOOGLE_API_KEY"))
 from google import genai
 client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
@@ -62,7 +72,7 @@ Is this question about United Airlines as a topic (regardless of whether the
 specific data is available)? Reply with ONLY one word: "yes" or "no".
 
 Your answer (one word only):"""
-    response = llm.invoke(guard_prompt)
+    response = llm.invoke(guard_prompt, config={"callbacks": [langfuse_handler]})
     verdict = extract_text(response).strip().lower()
     in_scope = "yes" in verdict
 
@@ -109,7 +119,7 @@ Question: {question}
 
 Your answer (one word only):"""
 
-    response = llm.invoke(prompt)
+    response = llm.invoke(prompt, config={"callbacks": [langfuse_handler]})
     route = extract_text(response).strip().lower()
 
     print(f"[Supervisor] Routed to : {route}")
@@ -131,7 +141,7 @@ def search_node(state: OmniBrainState) -> dict:
     Question: {question}
     Answer:"""
 
-    response = llm.invoke(prompt)
+    response = llm.invoke(prompt, config={"callbacks": [langfuse_handler]})
     return {"retrieved_chunks": chunks, "answer": extract_text(response), "search_query": search_query}
 
 
@@ -154,7 +164,7 @@ def grade_node(state: OmniBrainState)->dict:
     Your answer (one word only):
     """
 
-    response= llm.invoke(grade_prompt)
+    response= llm.invoke(grade_prompt, config={"callbacks": [langfuse_handler]})
     verdict = extract_text(response).strip().lower()
     is_relevant = "yes" in verdict
 
@@ -179,7 +189,7 @@ def rewrite_query_node(state: OmniBrainState)-> dict:
     New search query: 
     """
 
-    response = llm.invoke(rewrite_prompt)
+    response = llm.invoke(rewrite_prompt, config={"callbacks": [langfuse_handler]})
     new_query = extract_text(response).strip()
 
     print(f"[Rewriter] New query: {new_query}")
@@ -210,7 +220,7 @@ Columns:
     Question: {question}
     SQL Query:"""
 
-    response = llm.invoke(sql_prompt)
+    response = llm.invoke(sql_prompt, config={"callbacks": [langfuse_handler]})
     sql_query = extract_text(response).strip()
 
     #clean up in case the LLM wraps it in markdown code fences anyway
@@ -240,7 +250,7 @@ Columns:
     Query Result: {result_text}
     Answer:"""
 
-    response = llm.invoke(answer_prompt)
+    response = llm.invoke(answer_prompt, config={"callbacks": [langfuse_handler]})
     return {"answer": extract_text(response), "sql_query": sql_query}
 
 
@@ -356,17 +366,23 @@ app = graph.compile()
 
 
 ##test block
+@observe()
+def ask_omnibrain(question: str)-> dict:
+    return app.invoke({"question": question})
+
 if __name__ == "__main__":
     questions = [
         "What did United Airlines request from the SEC?",
         #"What was UAL's closing stock price on the most recent trading day in the data?",
         #"How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?",
-        "What safety incidents did United Airlines report in Q3 2015?",
-        "Whats the capital of france",
-        "Write me a poem about the ocean.",
+       # "What safety incidents did United Airlines report in Q3 2015?",
+       # "Whats the capital of france",
+       # "Write me a poem about the ocean.",
     ]
     
     for q in questions:
         print(f"\n{'='*60}\nQUESTION: {q}\n{'='*60}")
-        result = app.invoke({"question": q})
+        result = ask_omnibrain(q)
         print(f"\nFINAL ANSWER: {result['answer']}")
+
+    langfuse.flush()
