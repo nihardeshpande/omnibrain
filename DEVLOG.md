@@ -439,3 +439,16 @@ replacing the hand-built NumPy version. The NumPy implementation
 artifact -- not deleted, since it demonstrates understanding of the 
 underlying retrieval math, which the REST-based Qdrant version doesn't 
 show as directly.
+
+## Day 12 (final) — Full Stack Verified with Qdrant
+
+All three routes tested through the complete UI (browser -> Streamlit -> 
+FastAPI -> agent graph -> real data source -> back to browser):
+- search: correct answer, Qdrant-backed retrieval, real cited page 
+  images (page 1, page 5) rendered correctly
+- sql: correct answer, generated query displayed
+- vision: correct answer, referenced chart image displayed
+
+**MILESTONE: Entire OmniBrain project complete**, including the optional 
+Qdrant upgrade. Every item from the original project spec (Weeks 1-4, 
+Mid-Project Review) is built, tested, and verified working.
