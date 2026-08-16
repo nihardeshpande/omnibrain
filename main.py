@@ -12,6 +12,7 @@ class AnswerResponse(BaseModel):
     route: str
     sql_query: str | None = None
     image_used: str | None = None
+    source_pages: list | None = None
 
 @api.post("/ask", response_model=AnswerResponse)
 def ask_question(request: QuestionRequest):
@@ -20,5 +21,6 @@ def ask_question(request: QuestionRequest):
         answer=result["answer"],
         route=result["route"],
         sql_query=result.get("sql_query"),
-        image_used=result.get("image_used")
+        image_used=result.get("image_used"),
+        source_pages=result.get("source_pages")
     )

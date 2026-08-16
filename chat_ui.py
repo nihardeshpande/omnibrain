@@ -26,3 +26,9 @@ if question:
         if result.get("image_used"):
             st.write("**Referenced chart:**")
             st.image(result["image_used"], caption=result["image_used"])
+
+        if result.get("source_pages"):
+            st.write("**Source page(s):**")
+            for page_num in result["source_pages"]:
+                image_path = f"sec_page_{page_num}.png"
+                st.image(image_path, caption=f"Page {page_num}")
