@@ -371,3 +371,51 @@ PDF extraction through to the final answer for the search route.
 **Next up:** vision route already has image_used (built earlier); need 
 to display both source_pages and image_used as clickable/visible 
 citations in the Streamlit UI.
+
+## Day 11 (cont.) — Citation UI Complete
+
+**What I built:**
+- main.py: source_pages added to AnswerResponse, passed through from 
+  agent state
+- chat_ui.py: search-route answers now show the actual rendered SEC 
+  filing page image(s) inline in the "thought process" expander, using 
+  the sec_page_N.png rasterizations
+- rasterize_sec_filing.py: separate rasterization script for sample.pdf 
+  (the SEC filing), distinctly prefixed from the investor deck's 
+  page_N.png files to avoid citing the wrong document's page
+
+**Problem hit:** the for loop wrapping the image display code was 
+missing entirely after an edit -- page_num was referenced outside any 
+loop, causing a NameError. Also caught the filename still pointing at 
+the wrong document's rasterized pages before it became a silent, 
+harder-to-notice bug (would have shown a page image, just the wrong 
+one). Verified via Get-Content before retesting.
+
+**Milestone: Week 4 fully complete.** All routes now show real, 
+verifiable evidence for their answers: search shows the actual cited PDF 
+page image, sql shows the generated query, vision shows the referenced 
+chart image. Full doc checklist (Weeks 1-4, Mid-Project Review) complete.
+
+
+## Day 12 — Real Qdrant via REST API
+
+**What I built:**
+- qdrant_store.py: standalone module using raw REST calls (requests) to 
+  Qdrant Cloud's free tier -- deliberately avoided the qdrant-client 
+  Python library, since it eagerly imports grpc at module load time, 
+  which is what got blocked by Windows Application Control originally.
+- Same function signature as store.py's search() -- (text, score, page) 
+  tuples -- for a clean drop-in swap later.
+- create_collection(), upload_chunks(), search() implemented as direct 
+  HTTP calls: PUT to create a collection, PUT points to upload vectors + 
+  metadata payload (text, page number), POST to /points/search for 
+  nearest-neighbor retrieval.
+
+**Verification:** ran against the same SEC filing and same test query 
+used throughout the project. Results matched the NumPy implementation 
+almost exactly (same top chunks, same page numbers, same similarity 
+scores) -- confirms the REST-based approach is a correct, faithful 
+replacement, not just "a different tool that also works."
+
+**Next up:** swap agent_graph.py / search_node to import from 
+qdrant_store instead of store, verify the full pipeline still works.
