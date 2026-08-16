@@ -419,3 +419,23 @@ replacement, not just "a different tool that also works."
 
 **Next up:** swap agent_graph.py / search_node to import from 
 qdrant_store instead of store, verify the full pipeline still works.
+
+
+## Day 12 (cont.) — Qdrant Swapped Into Production Pipeline
+
+**What I built:**
+- Changed one import in agent_graph.py: `from store import search` -> 
+  `from qdrant_store import search`
+
+**Verification:** full pipeline retested -- guardrail, supervisor 
+routing, grading, citation source_pages all worked identically with zero 
+other code changes. Confirms the value of designing qdrant_store.py's 
+search() with an identical function signature to the original -- the 
+swap was a true drop-in replacement, exactly as planned.
+
+**Milestone: Qdrant Cloud is now the production vector store**, 
+replacing the hand-built NumPy version. The NumPy implementation 
+(store.py) is kept in the repo as a documented fallback/learning 
+artifact -- not deleted, since it demonstrates understanding of the 
+underlying retrieval math, which the REST-based Qdrant version doesn't 
+show as directly.

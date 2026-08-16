@@ -3,7 +3,8 @@ from dotenv import load_dotenv
 from langgraph.graph import StateGraph, END
 from langchain_google_genai import ChatGoogleGenerativeAI
 from graph_state import OmniBrainState
-from store import search
+#from store import search
+from qdrant_store import search
 from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_exception_type
 from google.genai.errors import ClientError
 
