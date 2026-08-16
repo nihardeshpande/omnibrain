@@ -11,3 +11,4 @@ class OmniBrainState(TypedDict):
     is_relevant: Optional[bool]     #  grader's verdict
     retry_count: int                # how many retrieval attempts made so far
     in_scope: Optional[bool]
+    source_pages: Optional[list]

@@ -342,3 +342,32 @@ now traced: search/sql/supervisor/grader/rewriter/guardrail via automatic
 LangChain CallbackHandler, vision_node via manual generation-type span. 
 Full nested trace per question visible in the Langfuse dashboard, 
 including token usage and latency per call.
+
+## Day 11 — Citation Tracking (Search Route)
+
+**What I built:**
+- extract_pages() / chunk_pages() in chunk.py: page-tagged text extraction 
+  and chunking, added alongside (not replacing) the original functions to 
+  avoid breaking the working pipeline mid-change
+- store.py's search() now returns (chunk, score, page_num) triples instead 
+  of pairs, propagating page numbers through retrieval
+- search_node now collects source_pages (deduplicated, sorted list of 
+  pages the answer drew from) into the graph state
+
+**Problem hit:** graph_state.py had `source_pages = Optional[list]` 
+(assignment) instead of `source_pages: Optional[list]` (type annotation) 
+-- a single-character typo that silently prevented the field from being 
+registered in the TypedDict schema at all, causing the same "field comes 
+back as None" symptom as the earlier missing-field bug, but with a 
+different root cause this time (wrong syntax, not a missing declaration).
+
+**Also hit:** test block edits not landing on first attempt (again) -- 
+now standard practice to verify file contents via Get-Content immediately 
+after any edit, before running.
+
+**Milestone:** real, traceable citation data (page numbers) flows from 
+PDF extraction through to the final answer for the search route.
+
+**Next up:** vision route already has image_used (built earlier); need 
+to display both source_pages and image_used as clickable/visible 
+citations in the Streamlit UI.

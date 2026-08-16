@@ -128,7 +128,8 @@ def search_node(state: OmniBrainState) -> dict:
     question = state["question"]
     search_query = state.get("search_query", question)
     results = search(search_query, top_k=3)
-    chunks = [text for text, score in results]
+    chunks = [text for text, score, page_num in results]
+    source_pages = sorted(set(page_num for text, score, page_num in results))
 
     context = "\n\n".join(chunks)
     prompt = f"""Answer the question using ONLY the context below. Be concise.
@@ -139,7 +140,7 @@ def search_node(state: OmniBrainState) -> dict:
     Answer:"""
 
     response = llm.invoke(prompt, config={"callbacks": [langfuse_handler]})
-    return {"retrieved_chunks": chunks, "answer": extract_text(response), "search_query": search_query}
+    return {"retrieved_chunks": chunks, "answer": extract_text(response), "search_query": search_query, "source_pages": source_pages}
 
 
 # --- Node: Grader (Judges retrieval quality) ---
@@ -371,17 +372,13 @@ def ask_omnibrain(question: str)-> dict:
 
 if __name__ == "__main__":
     questions = [
-        #"What did United Airlines request from the SEC?",
-        #"What was UAL's closing stock price on the most recent trading day in the data?",
-        "How many premium seats per short-haul departure did United have in 2019 and what's projected for 2026?",
-       #"What safety incidents did United Airlines report in Q3 2015?",
-       # "Whats the capital of france",
-       # "Write me a poem about the ocean.",
+        "What did United Airlines request from the SEC?",
     ]
     
     for q in questions:
         print(f"\n{'='*60}\nQUESTION: {q}\n{'='*60}")
         result = ask_omnibrain(q)
         print(f"\nFINAL ANSWER: {result['answer']}")
+        print(f"SOURCE PAGES: {result.get('source_pages')}")
 
     langfuse.flush()
