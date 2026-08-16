@@ -559,3 +559,176 @@ store, SQLite, and Gemini's free API tier, which forced some real
 engineering tradeoffs around rate limiting, native-dependency conflicts, 
 and retry logic."*
 
+## Week 3: Self-Correction & Guardrails
+
+### The Self-RAG Loop (grade_node, rewrite_query_node)
+**Purpose:** catches bad retrievals instead of confidently answering from 
+irrelevant context.
+
+**Core mechanism:** a second, independent LLM call (`grade_node`) judges 
+whether retrieved chunks actually answer the question — separate from 
+the call that generates the answer itself. If judged irrelevant, 
+`rewrite_query_node` reformulates the search query and the graph loops 
+back to `search_node`, up to `MAX_RETRIES` times.
+
+**Why this needed a graph, not a chain:** this is a genuine cycle — 
+`search_node -> grade_node -> rewrite_query_node -> search_node` — 
+something a linear chain fundamentally can't express. This is the 
+concrete payoff of choosing LangGraph back in Week 2.
+
+**Verified behavior:** a genuinely irrelevant question (asking about 
+data not in the document) correctly triggered 2 retries with distinctly 
+reworded queries each time, then honestly reported it couldn't find the 
+answer — rather than hallucinating a plausible-sounding but fake one. 
+This is the core hallucination-resistance claim of the whole project, 
+demonstrated concretely.
+
+### Guardrails (guardrail_node)
+**Purpose:** blocks questions that aren't about the system's actual 
+domain at all (e.g., "what's the capital of France"), before the 
+supervisor even runs.
+
+**Attempted NeMo Guardrails first**, the originally suggested tool. It 
+requires Annoy (a C++ library), needing the Microsoft C++ Build Tools 
+installed. After installing that (~7GB), Annoy compiled successfully — 
+but nemoguardrails' own install silently downgraded `langchain-core` to 
+a version incompatible with LangGraph, breaking the entire project. 
+**Real lesson:** pip's dependency resolver doesn't always catch conflicts 
+between packages sharing a transitive dependency — installing one 
+library can silently break unrelated, already-working code. Fixed by 
+uninstalling and reinstalling the correct versions.
+
+**Built a custom guardrail node instead** — one more LLM call, judging 
+topical scope before the supervisor runs. Initial version conflated 
+"off-topic" with "answer not in our data," incorrectly blocking a 
+legitimate UAL question our documents just didn't cover. Fixed by 
+sharpening the prompt to explicitly separate "is this about UAL at all" 
+from "can I answer it" — two different judgments that need to be asked 
+separately.
+
+**Two-layer defense, working together:** guardrail catches genuinely 
+off-topic questions at the front door; Self-RAG catches on-topic 
+questions the data can't answer. Verified both work correctly without 
+interfering with each other.
+
+---
+
+## Week 4: Observability & Citations
+
+### Langfuse (tracing)
+**Purpose:** automatic visibility into every LLM call's tokens, latency, 
+and execution order — without manual print-statement logging.
+
+**Two instrumentation methods used:**
+- **Automatic**, via `CallbackHandler` from `langfuse.langchain`, passed 
+  into every `llm.invoke(prompt, config={"callbacks": [langfuse_handler]})` 
+  call — covers all LangChain-backed nodes (supervisor, search, grade, 
+  rewrite, sql, guardrail) with zero manual span code.
+- **Manual**, via `langfuse.start_as_current_observation(as_type="generation", ...)` 
+  — needed for `vision_node`, since it uses the raw `google.genai` SDK 
+  directly, which LangChain's callback hook doesn't see.
+
+**`@observe()`** decorator wraps the top-level graph invocation, giving 
+one parent trace per question with every node's calls nested underneath.
+
+**Real lesson:** the SDK was rewritten in v4 (March 2026) — genuinely 
+after available training data. First attempt used a guessed method name 
+(`start_as_current_span`) that didn't exist; fixed by searching current 
+docs rather than guessing twice, confirming the real method 
+(`start_as_current_observation`, with an `as_type` parameter 
+distinguishing a generic span from an LLM-specific "generation").
+
+### Citation Tracking (extract_pages, chunk_pages, source_pages)
+**Purpose:** ties every search-route answer to the exact PDF page(s) it 
+came from — not just "the document," but a specific, viewable page.
+
+**Mechanism:** `extract_pages()` (in `chunk.py`) returns 
+`(page_number, text)` pairs instead of one flat string; `chunk_pages()` 
+chunks each page separately, tagging every chunk with its source page. 
+This tag rides along through embedding and retrieval, so `search()` 
+returns `(text, score, page_number)` triples, and `search_node` collects 
+the distinct pages into `source_pages` on the graph state.
+
+**UI display:** pages are pre-rasterized to images (`sec_page_N.png`, 
+via `rasterize_sec_filing.py`), and the UI displays the actual page 
+image for any page an answer cites — the same rasterization technique 
+originally built for the vision agent, reused here for a different 
+purpose.
+
+**Real bug worth remembering:** `graph_state.py` had 
+`source_pages = Optional[list]` (assignment) instead of 
+`source_pages: Optional[list]` (type annotation) — a single-character 
+typo that silently prevented the field from being registered in the 
+TypedDict schema, producing the same "field comes back as None" symptom 
+as an earlier missing-field bug, but from a different root cause. 
+Reinforces: when a field is unexpectedly `None`, check the exact syntax 
+of its declaration, not just whether it's declared at all.
+
+---
+
+## Qdrant: From NumPy to Real Vector Database
+
+### The problem with the native client, precisely
+`qdrant-client` eagerly imports `grpc` (compiled C code) the moment 
+you write `from qdrant_client import QdrantClient` — even before you 
+try to use it. This import got blocked by Windows Application Control, 
+which is a policy that blocks unrecognized compiled DLLs from loading. 
+No config flag disables this eager import; it's baked into the library's 
+own `__init__.py`.
+
+### The fix: bypass the client library, use Qdrant's REST API directly
+Every operation the client library does — create a collection, upload 
+vectors, search — is fundamentally a JSON HTTP request. `qdrant_store.py` 
+implements this directly with `requests` (pure Python, zero native 
+dependency risk):
+- `requests.put(f"{QDRANT_URL}/collections/{name}", json={"vectors": {"size": 384, "distance": "Cosine"}})` 
+  — creates a collection with the schema matching the embedding model's 
+  output
+- `requests.put(f".../points", json={"points": [...]})` — uploads 
+  vectors with payload metadata (text, page number) attached to each
+- `requests.post(f".../points/search", json={"vector": query_vector, "limit": top_k})` 
+  — server-side nearest-neighbor search, computed by Qdrant itself 
+  rather than recomputed in-process every call like the NumPy version
+
+**Deliberate design choice:** `qdrant_store.py`'s `search()` returns the 
+exact same `(text, score, page_number)` shape as the original 
+`store.py`'s `search()` — meaning swapping `agent_graph.py` over was a 
+single import-line change (`from store import search` -> 
+`from qdrant_store import search`), with zero changes needed anywhere 
+downstream (grading, citation tracking, everything kept working). This 
+is what a clean interface boundary buys you in practice.
+
+**Verification:** ran the identical test query against both 
+implementations — same top chunks, same page numbers, near-identical 
+similarity scores — confirming the REST-based version is a faithful 
+replacement, not just "a different tool that happens to also work."
+
+**Why both implementations stay in the repo:** `store.py` demonstrates 
+understanding of the underlying retrieval math (cosine similarity, 
+manual vector operations) from first principles. `qdrant_store.py` 
+demonstrates integrating a real, production-grade vector database when 
+a native client library conflicts with the environment. Together they 
+tell a more complete engineering story than either alone.
+
+---
+
+## Full Project Summary (updated, for a 60-90 second interview answer)
+
+*"OmniBrain is a multi-modal, agentic RAG system for financial 
+documents. A LangGraph supervisor routes each question to one of three 
+specialist agents based on where the relevant data actually lives: 
+vector search over embedded PDF text, backed by Qdrant Cloud via REST; 
+a Text-to-SQL agent over real historical stock data from a market data 
+API; and a vision agent that reads charts directly from rasterized PDF 
+pages using a multimodal LLM. Two safety layers wrap the core reasoning: 
+a topical guardrail blocks off-topic questions before they're even 
+routed, and a Self-RAG loop lets the search agent recognize a bad 
+retrieval, rewrite its own query, and retry — rather than hallucinating 
+when it can't find real data. Every answer comes with a real citation — 
+the actual cited PDF page or chart image, shown in the UI, not just 
+claimed. The whole system is traced end-to-end with Langfuse for token 
+usage, latency, and execution flow. Along the way I hit and solved 
+several real environment constraints — a blocked native gRPC dependency, 
+a silent dependency-version conflict from a heavier framework, Windows 
+free-tier API rate limits — each documented with the reasoning behind 
+the fix, not just the fix itself."*
