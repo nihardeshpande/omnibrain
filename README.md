@@ -34,15 +34,22 @@ Ask a question about United Airlines, and OmniBrain:
 - **PyMuPDF** — PDF text/image extraction and page rasterization
 
 ## Architecture
-User question
-|
-Guardrail (in scope?) --no--> Refuse
-| yes
-Supervisor (routes based on real data source knowledge)
-|
-+--> Search Agent -> Grade -> (bad? rewrite & retry) -> Answer + cited pages
-+--> SQL Agent (Text-to-SQL over real stock data) -> Answer + query shown
-+--> Vision Agent (reads real chart images) -> Answer + chart shown
+
+```mermaid
+flowchart TD
+    A[User question] --> B{Guardrail: in scope?}
+    B -- no --> C[Refuse]
+    B -- yes --> D[Supervisor]
+    D --> E[Search Agent]
+    D --> F[SQL Agent]
+    D --> G[Vision Agent]
+    E --> H{Grade: relevant?}
+    H -- no, retry --> I[Rewrite Query]
+    I --> E
+    H -- yes --> J[Answer + cited pages]
+    F --> K[Answer + SQL query shown]
+    G --> L[Answer + chart shown]
+```
 
 ## Setup
 1. `python -m venv venv`
