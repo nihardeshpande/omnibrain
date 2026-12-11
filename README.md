@@ -62,6 +62,24 @@ flowchart TD
 7. Run backend: `uvicorn main:api --reload`
 8. Run UI (separate terminal): `streamlit run chat_ui.py`
 
+## Deploy the API to Vercel
+
+Vercel serves the FastAPI backend; the Streamlit UI remains a separate service.
+The API exposes `GET /health` and `POST /ask`.
+
+1. Import this repository into Vercel or run `npx vercel login` followed by
+   `npx vercel --prod` from the project directory.
+2. Add these environment variables to the Vercel project (Production and
+   Preview as needed): `GOOGLE_API_KEY`, `LANGFUSE_PUBLIC_KEY`,
+   `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, `QDRANT_URL`, and
+   `QDRANT_API_KEY`. Never commit `.env`.
+3. Deploy, then check `/health` on the assigned domain. Send questions to
+   `/ask` as JSON, for example `{"question":"What did United Airlines request from the SEC?"}`.
+
+The first search request loads `all-MiniLM-L6-v2` from Hugging Face, so that
+request needs outbound access and may have a longer cold start. Configure the
+Streamlit UI separately and point it at the deployed API instead of localhost.
+
 ## Documentation
 - `DEVLOG.md` — full engineering journal, decisions and debugging history
 - `CONCEPTS.md` — file-by-file technical reference
@@ -77,3 +95,26 @@ flowchart TD
   PDF — historical prices aren't something a filing contains; this 
   mirrors how real systems separate document reasoning from structured 
   data querying.
+
+## Safety baseline
+
+The API applies a safety layer (spec: `.claude/specs/01-safety-baseline-spec.md`):
+
+- **Fail-safe guardrail** — off-domain or ambiguous questions are refused;
+  a guardrail error refuses rather than proceeding.
+- **Read-only, SELECT-only SQL** — LLM-generated SQL runs on `stock_data.db`
+  opened read-only (`PRAGMA query_only`), only single `SELECT`/`WITH`
+  statements are allowed, and a progress-handler timeout bounds runtime.
+- **Typed errors, no leakage** — failures return `{code, message, request_id}`
+  with no tracebacks, raw SQL errors, or secrets.
+- **Input caps + rate limiting** — question length is capped; requests are
+  rate-limited per IP (HTTP 429 with `Retry-After`).
+- **Restricted CORS** — allowlist via `ALLOWED_ORIGINS` (no wildcard in prod).
+- **Structured audit logging** — one secret-free JSON line per request.
+- **Fail-fast config** — startup fails clearly if required env keys are missing.
+
+Safety/limits are configurable via env: `RATE_LIMIT_PER_MINUTE` (10),
+`REQUEST_TIMEOUT_SECONDS` (120), `QUESTION_MAX_LENGTH` (2000),
+`SQL_TIMEOUT_MS` (5000), `ALLOWED_ORIGINS`. See `.env.example`.
+
+Run the safety tests with `pip install -r requirements-dev.txt && pytest`.

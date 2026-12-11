@@ -12,3 +12,4 @@ class OmniBrainState(TypedDict):
     retry_count: int                # how many retrieval attempts made so far
     in_scope: Optional[bool]
     source_pages: Optional[list]
+    error_code: Optional[str]  # typed safety error, e.g. "SQL_REJECTED"
