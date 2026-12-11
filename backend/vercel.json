@@ -1,0 +1,17 @@
+{
+  "framework": "fastapi",
+  "function": {
+    "runtime": "python3.12"
+  },
+  "routes": {
+    "/ask*": {
+      "methods": ["POST"]
+    },
+    "/ask/stream*": {
+      "methods": ["POST"]
+    },
+    "/health*": {
+      "methods": ["GET"]
+    }
+  }
+}

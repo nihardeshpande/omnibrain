@@ -1,0 +1,8 @@
+# Runtime-only dependencies (slim, no torch/sentence-transformers)
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+python-dotenv
+requests
+aiohttp
