@@ -1,8 +1,12 @@
 venv/
 .env
+.streamlit/
 __pycache__/
+.pytest_cache/
 data science.pdf
 sample.pdf
 sample_charts.pdf
 page_*.png
+!page_8.png~
 sec_page_*.png
+.vercel

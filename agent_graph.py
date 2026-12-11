@@ -5,8 +5,12 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from graph_state import OmniBrainState
 #from store import search
 from qdrant_store import search
+from sql_guard import SQLRejectedError, connect_readonly, validate_select_only
 from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_exception_type
 from google.genai.errors import ClientError
+
+# Safety: hard limit on how long a generated SQL query may run (milliseconds).
+SQL_TIMEOUT_MS = int(os.getenv("SQL_TIMEOUT_MS", "5000"))
 
 
 def is_rate_limit_error(exception):
@@ -70,23 +74,31 @@ Is this question about United Airlines as a topic (regardless of whether the
 specific data is available)? Reply with ONLY one word: "yes" or "no".
 
 Your answer (one word only):"""
-    response = llm.invoke(guard_prompt, config={"callbacks": [langfuse_handler]})
-    verdict = extract_text(response).strip().lower()
-    in_scope = "yes" in verdict
+    try:
+        response = llm.invoke(guard_prompt, config={"callbacks": [langfuse_handler]})
+        verdict = extract_text(response)
+    except Exception as exc:
+        # Safe-by-default: if scope can't be determined, refuse.
+        print(f"[Guardrail] Classification failed, refusing by default: {exc}")
+        return {"in_scope": False}
+
+    tokens = verdict.strip().lower().replace(".", " ").split()
+    in_scope = bool(tokens) and tokens[0] == "yes"
 
     print(f"[Guardrail] In scope: {in_scope}")
     return {"in_scope" : in_scope}
 
 def guardrail_decision(state: OmniBrainState)->str :
-    if state.get("in_scope", True):
-        return "proceed"
-    else:
-        return "refuse"
+    # Fail safe: only an explicit True proceeds; anything else refuses.
+    return "proceed" if state.get("in_scope") is True else "refuse"
 
 def refuse_node(state: OmniBrainState)->dict:
-    return {"answer": "I'm only able to answer questions about United Airlines' "
-    "SEC filings, stock price data, or business metrics from their investor presentation. "
-    "That question is outside my scope."}
+    return {
+        "answer": "I'm only able to answer questions about United Airlines' "
+        "SEC filings, stock price data, or business metrics from their investor presentation. "
+        "That question is outside my scope.",
+        "route": "refuse"
+    }
 
 
 # --- Node 1: Supervisor decides the route ---
@@ -200,6 +212,7 @@ def rewrite_query_node(state: OmniBrainState)-> dict:
 
 # --- Node 3: SQL agent ---
 import sqlite3
+from pathlib import Path
 def sql_node(state: OmniBrainState) -> dict:
     question = state["question"]
 
@@ -227,19 +240,29 @@ Columns:
 
     print(f"[SQL Agent] Generated SQL Query: {sql_query}")
 
-    # Execute the SQL query against the SQLite database
-    conn = sqlite3.connect("stock_data.db")
-    cursor = conn.cursor()
+    # Safety: validate SELECT-only, open read-only, and bound runtime.
+    db_path = Path(__file__).resolve().parent / "stock_data.db"
     try:
-        cursor.execute(sql_query)
-        rows = cursor.fetchall()
-        col_names = [description[0] for description in cursor.description]
-        print(f"[SQL Agent] Raw rows: {rows}")   # <-- add this line
-        print(f"[SQL Agent] Columns: {col_names}")  # <-- add this line 
-    except Exception as e:
-        conn.close()
-        return {"answer": f"I couldn't find that in the stock database. This question might be about a different data source (e.g., a chart or document). Error: {e}"}
-    conn.close()
+        safe_sql = validate_select_only(sql_query)
+        conn = connect_readonly(db_path, SQL_TIMEOUT_MS)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(safe_sql)
+            rows = cursor.fetchall()
+            col_names = [description[0] for description in cursor.description] if cursor.description else []
+            print(f"[SQL Agent] Raw rows: {rows}")   # <-- add this line
+            print(f"[SQL Agent] Columns: {col_names}")  # <-- add this line
+        finally:
+            conn.close()
+    except (SQLRejectedError, sqlite3.Error) as e:
+        # Never surface the raw error to the user; log it server-side only.
+        print(f"[SQL Agent] Query rejected or failed: {e}")
+        return {
+            "answer": "I couldn't answer that from the stock database. This question "
+                      "might be about a different data source (e.g., a chart or document).",
+            "sql_query": sql_query,
+            "error_code": "SQL_REJECTED",
+        }
 
     # turn the raw rows into a readable answer
     result_text = f"columns: {col_names}\nRows: {rows}"
@@ -258,7 +281,7 @@ def vision_node(state: OmniBrainState) -> dict:
     question = state["question"]
 
     #for now, hardcode which page to look at -we'll make this smarter later
-    image_path = "page_8.png"
+    image_path = Path(__file__).resolve().parent / "page_8.png"
 
     with open(image_path, "rb")as f:
         image_bytes = f.read()
@@ -282,7 +305,7 @@ def vision_node(state: OmniBrainState) -> dict:
         )
         span.update(input=prompt, output=response.text)
 
-    return {"answer": response.text, "image_used": image_path}
+    return {"answer": response.text, "image_used": image_path.name}
 
 
 
