@@ -6,3 +6,6 @@ pydantic-settings
 python-dotenv
 requests
 aiohttp
+httpx
+google-genai
+langgraph

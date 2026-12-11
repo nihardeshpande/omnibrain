@@ -1,0 +1,76 @@
+{
+  "documents": [
+    {
+      "document": "sec-filing",
+      "source": "source/sec-filing.pdf",
+      "pages": [
+        {
+          "page": 1,
+          "image_path": "citations/sec-filing/page-1.png"
+        },
+        {
+          "page": 2,
+          "image_path": "citations/sec-filing/page-2.png"
+        },
+        {
+          "page": 3,
+          "image_path": "citations/sec-filing/page-3.png"
+        },
+        {
+          "page": 4,
+          "image_path": "citations/sec-filing/page-4.png"
+        },
+        {
+          "page": 5,
+          "image_path": "citations/sec-filing/page-5.png"
+        }
+      ]
+    },
+    {
+      "document": "investor-deck",
+      "source": "source/investor-deck.pdf",
+      "pages": [
+        {
+          "page": 1,
+          "image_path": "charts/page-1.png"
+        },
+        {
+          "page": 2,
+          "image_path": "charts/page-2.png"
+        },
+        {
+          "page": 3,
+          "image_path": "charts/page-3.png"
+        },
+        {
+          "page": 4,
+          "image_path": "charts/page-4.png"
+        },
+        {
+          "page": 5,
+          "image_path": "charts/page-5.png"
+        },
+        {
+          "page": 6,
+          "image_path": "charts/page-6.png"
+        },
+        {
+          "page": 7,
+          "image_path": "charts/page-7.png"
+        },
+        {
+          "page": 8,
+          "image_path": "charts/page-8.png"
+        },
+        {
+          "page": 9,
+          "image_path": "charts/page-9.png"
+        },
+        {
+          "page": 10,
+          "image_path": "charts/page-10.png"
+        }
+      ]
+    }
+  ]
+}

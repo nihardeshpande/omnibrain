@@ -26,4 +26,3 @@ strict = true
 disallow_untyped_definitions = false
 disallow_untyped_decorators = false
 disallow_incomplete_defs = false
-```

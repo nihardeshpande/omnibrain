@@ -8,9 +8,9 @@ import os
 
 # Set up path so `omnibrain` package is importable
 import sys
-_if_ := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _if_ not in sys.path:
-    sys.path.insert(0, _if_)
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
 
 from omnibrain.api.app import create_app
 
