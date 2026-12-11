@@ -1,0 +1,8 @@
+{
+  "functions": {
+    "main.py": {
+      "maxDuration": 300,
+      "includeFiles": "page_8.png,stock_data.db"
+    }
+  }
+}
