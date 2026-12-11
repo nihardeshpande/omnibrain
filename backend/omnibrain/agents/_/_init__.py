@@ -1,0 +1,1 @@
+"""Agents module for OmniBrain — agentic nodes with dependency injection."""

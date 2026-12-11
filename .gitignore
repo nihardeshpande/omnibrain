@@ -10,3 +10,4 @@ page_*.png
 !page_8.png~
 sec_page_*.png
 .vercel
+.claude/.claude.json

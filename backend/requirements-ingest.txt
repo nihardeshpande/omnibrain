@@ -1,0 +1,3 @@
+# Offline ingestion dependencies. Not installed in the runtime function.
+PyMuPDF>=1.28,<2
+yfinance>=1.5,<2

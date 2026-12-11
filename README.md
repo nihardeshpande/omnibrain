@@ -25,7 +25,7 @@ Ask a question about United Airlines, and OmniBrain:
 - **Google Gemini** (flash-lite) — LLM reasoning + native multimodal 
   chart reading
 - **Qdrant Cloud** — vector search via REST API
-- **sentence-transformers** — local, free text embeddings
+- **Gemini embeddings** — hosted, batched embeddings for retrieval
 - **FastAPI** — backend API
 - **Streamlit** — chat UI with reasoning transparency (route, SQL query, 
   chart, or source page shown per answer)
@@ -62,6 +62,32 @@ flowchart TD
 7. Run backend: `uvicorn main:api --reload`
 8. Run UI (separate terminal): `streamlit run chat_ui.py`
 
+## Retrieval pipeline (backend Phase 2)
+
+The backend package has its own slim runtime and offline ingestion scripts:
+
+```bash
+pip install -r backend/requirements.txt -r backend/requirements-ingest.txt
+
+# Build PDF page images + chart assets (one-time, offline)
+python backend/scripts/build_assets.py
+
+# Refresh the stock CSV (or use the committed backend/data/stock_prices.csv)
+python backend/scripts/refresh_stock_data.py
+
+# Populate omnibrain_docs_v2 and omnibrain_charts_v2 (idempotent)
+python backend/scripts/ingest.py --all
+python backend/scripts/ingest.py --all --dry-run   # counts only
+python backend/scripts/ingest.py --docs --recreate # rebuild a collection
+
+# Verify the golden query set against live credentials
+python backend/scripts/eval_retrieval.py
+```
+
+Point IDs are deterministic, so re-running ingestion overwrites the same
+points instead of creating duplicates. Runtime code never imports PyMuPDF or
+yfinance; those live in `backend/requirements-ingest.txt`.
+
 ## Deploy the API to Vercel
 
 Vercel serves the FastAPI backend; the Streamlit UI remains a separate service.
@@ -76,9 +102,10 @@ The API exposes `GET /health` and `POST /ask`.
 3. Deploy, then check `/health` on the assigned domain. Send questions to
    `/ask` as JSON, for example `{"question":"What did United Airlines request from the SEC?"}`.
 
-The first search request loads `all-MiniLM-L6-v2` from Hugging Face, so that
-request needs outbound access and may have a longer cold start. Configure the
-Streamlit UI separately and point it at the deployed API instead of localhost.
+Embeddings run through the Gemini API, so the runtime needs outbound access
+and the `EMBEDDING_MODEL`/`EMBEDDING_DIM` values must match the ingested
+collection. Configure the Streamlit UI separately and point it at the
+deployed API instead of localhost.
 
 ## Documentation
 - `DEVLOG.md` — full engineering journal, decisions and debugging history

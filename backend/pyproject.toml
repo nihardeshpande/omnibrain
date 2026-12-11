@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "omnibrain-backend"
+version = "0.1.0"
+description = "Backend package for OmniBrain — production-ready Python FastAPI application"
+dependencies = [
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.27.0",
+    "pydantic>=2.5.0",
+    "pydantic-settings>=2.1.0",
+]
+
+[project.scripts]
+omnibrain-start = "omnibrain.main:main"
+
+[tool.ruff]
+enable = true
+select = ["E", "F", "I", "B", "W"]
+ignore = ["T2", "TID", "BR001"]
+
+[tool.mypy]
+strict = true
+disallow_untyped_definitions = false
+disallow_untyped_decorators = false
+disallow_incomplete_defs = false

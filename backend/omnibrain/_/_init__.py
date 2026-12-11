@@ -1,0 +1,1 @@
+"""OmniBrain backend package — production-ready Python FastAPI application."""
